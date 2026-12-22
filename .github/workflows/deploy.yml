@@ -5,6 +5,10 @@ on:
     tags:
       - 'v*' # Trigger on version tags
 
+# Least privilege for GITHUB_TOKEN: these jobs only read the repository.
+permissions:
+  contents: read
+
 jobs:
   build_android:
     runs-on: ubuntu-latest
