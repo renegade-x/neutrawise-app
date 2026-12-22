@@ -21,6 +21,10 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: 'stable'
+          # Pinned to the version the project is developed and locked against.
+          # Newer SDKs pin test_api/matcher versions that freezed 3 and
+          # riverpod_generator 4 cannot resolve with. Bump together with pubspec.lock.
+          flutter-version: '3.47.5'
 
       - name: Install dependencies
         run: flutter pub get
