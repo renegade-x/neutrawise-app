@@ -11,8 +11,28 @@ abstract class TransportEntry with _$TransportEntry {
     @JsonKey(name: 'calculated_co2') double? calculatedCo2,
   }) = _TransportEntry;
 
+  /// Accepts both key styles: the server stores entries with snake_case keys
+  /// (as sent by [DailyLog.toSupabaseJson]), while older rows and the local
+  /// offline cache use camelCase.
   factory TransportEntry.fromJson(Map<String, dynamic> json) =>
-      _$TransportEntryFromJson(json);
+      _$TransportEntryFromJson(
+        _withCamelCaseKeys(json, const {'distance_km': 'distanceKm'}),
+      );
+}
+
+/// Returns [json] with each snake_case key in [aliases] copied to its
+/// camelCase name when the camelCase key is absent.
+Map<String, dynamic> _withCamelCaseKeys(
+  Map<String, dynamic> json,
+  Map<String, String> aliases,
+) {
+  final result = Map<String, dynamic>.from(json);
+  aliases.forEach((snake, camel) {
+    if (!result.containsKey(camel) && result.containsKey(snake)) {
+      result[camel] = result[snake];
+    }
+  });
+  return result;
 }
 
 @freezed
@@ -28,8 +48,14 @@ abstract class FoodEntry with _$FoodEntry {
     @JsonKey(name: 'off_barcode') String? offBarcode,
   }) = _FoodEntry;
 
-  factory FoodEntry.fromJson(Map<String, dynamic> json) =>
-      _$FoodEntryFromJson(json);
+  /// Accepts both snake_case (server) and camelCase (legacy/offline) keys.
+  factory FoodEntry.fromJson(Map<String, dynamic> json) => _$FoodEntryFromJson(
+    _withCamelCaseKeys(json, const {
+      'meal_slot': 'mealSlot',
+      'food_name': 'foodName',
+      'serving_size': 'servingSize',
+    }),
+  );
 }
 
 @freezed
