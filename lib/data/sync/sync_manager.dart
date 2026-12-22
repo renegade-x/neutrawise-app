@@ -17,6 +17,35 @@ final syncManagerProvider = Provider<SyncManager>((ref) {
   return manager;
 });
 
+/// How a daily log is kept in the offline box.
+///
+/// [DailyLog.syncStatus] is deliberately left out of the model's JSON (the
+/// server must never receive it), so the status is stored next to the log:
+/// `{"sync_status": "pending" | "synced", "log": {...}}`.
+class StoredLog {
+  static const pending = 'pending';
+  static const synced = 'synced';
+
+  static String encode(DailyLog log, String status) =>
+      jsonEncode({'sync_status': status, 'log': log.toJson()});
+
+  /// Decodes an entry. Entries written by older app versions are the bare log
+  /// JSON without a status; those were uploaded when they were saved (and on
+  /// every app start since), so they are treated as synced rather than being
+  /// re-uploaded, which would rewrite past days on the server.
+  static DailyLog decode(String raw) {
+    final json = Map<String, dynamic>.from(jsonDecode(raw) as Map);
+    final logJson = json['log'];
+    if (logJson is Map) {
+      final status = json['sync_status'] == pending ? pending : synced;
+      return DailyLog.fromJson(
+        Map<String, dynamic>.from(logJson),
+      ).copyWith(syncStatus: status);
+    }
+    return DailyLog.fromJson(json).copyWith(syncStatus: synced);
+  }
+}
+
 class SyncManager {
   final ActivityRepository _activityRepo;
   final UserRepository _userRepo;
@@ -57,9 +86,8 @@ class SyncManager {
     if (!_isInitialized) await init();
 
     // Save locally first as pending
-    final pendingLog = log.copyWith(syncStatus: 'pending');
     final key = '${log.userId}_${log.date}';
-    await _offlineBox.put(key, jsonEncode(pendingLog.toJson()));
+    await _offlineBox.put(key, StoredLog.encode(log, StoredLog.pending));
 
     // Attempt immediate sync
     await syncPendingLogs();
@@ -79,18 +107,18 @@ class SyncManager {
       final jsonStr = _offlineBox.get(key);
       if (jsonStr != null) {
         try {
-          final log = DailyLog.fromJson(jsonDecode(jsonStr));
+          final log = StoredLog.decode(jsonStr);
           // Only attempt to sync logs belonging to the currently logged in user
           if (log.userId != currentUserId) {
             continue;
           }
 
-          if (log.syncStatus == 'pending') {
+          if (log.syncStatus == StoredLog.pending) {
             await _activityRepo.upsertDailyLog(log);
-            // Mark as synced locally
+            // Mark as synced locally so it is not uploaded again.
             await _offlineBox.put(
               key.toString(),
-              jsonEncode(log.copyWith(syncStatus: 'synced').toJson()),
+              StoredLog.encode(log, StoredLog.synced),
             );
           }
         } catch (e) {
@@ -98,6 +126,14 @@ class SyncManager {
             // Row-level security violation: purge stale/orphaned log key from local box
             debugPrint('Purging log $key due to RLS error (42501): $e');
             await _offlineBox.delete(key);
+          } else if (e is PostgrestException && e.code == '22023') {
+            // Rejected by validation (e.g. a rewarded day that has ended is
+            // locked). Retrying can never succeed; keep the server's copy.
+            debugPrint('Log $key rejected by the server, not retrying: $e');
+            await _offlineBox.put(
+              key.toString(),
+              StoredLog.encode(StoredLog.decode(jsonStr), StoredLog.synced),
+            );
           } else {
             debugPrint('Error syncing log $key: $e');
           }
@@ -158,8 +194,6 @@ class SyncManager {
 
   List<DailyLog> getLocalLogs() {
     if (!_isInitialized) return [];
-    return _offlineBox.values
-        .map((str) => DailyLog.fromJson(jsonDecode(str)))
-        .toList();
+    return _offlineBox.values.map(StoredLog.decode).toList();
   }
 }
